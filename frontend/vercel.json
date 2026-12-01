@@ -1,16 +1,3 @@
 {
-  "crons": [
-    {
-      "path": "/api/cron/daily-dispatcher",
-      "schedule": "0 13 * * 1-5"
-    },
-    {
-      "path": "/api/cron/daily-dispatcher",
-      "schedule": "0 21 * * 1-5"
-    },
-    {
-      "path": "/api/cron/weekend-refresh",
-      "schedule": "30 23 * * 0"
-    }
-  ]
+  "crons": []
 }
