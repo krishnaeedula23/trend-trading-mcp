@@ -18,8 +18,17 @@ export async function GET(request: NextRequest) {
 
   const start = Date.now()
   const utcHour = new Date().getUTCHours()
+  // Vercel sends the schedule that fired; on Hobby a run can land anywhere in the hour.
+  // Fall back to the UTC hour for manual runs.
+  const schedule = request.headers.get("x-vercel-cron-schedule")
+  const slot =
+    schedule === "0 13 * * 1-5" || (!schedule && utcHour === 13)
+      ? "premarket"
+      : schedule === "0 21 * * 1-5" || (!schedule && utcHour === 21)
+        ? "postmarket"
+        : "none"
 
-  if (utcHour === 13) {
+  if (slot === "premarket") {
     // Pre-market slot: swing detection + existing daily-screeners work
     const results: Record<string, unknown> = { dispatched: "premarket", utc_hour: utcHour }
     try {
@@ -43,7 +52,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(results)
   }
 
-  if (utcHour === 21) {
+  if (slot === "postmarket") {
     // Post-market slot: swing postmarket + market-monitor
     const results: Record<string, unknown> = { dispatched: "postmarket", utc_hour: utcHour }
     try {
