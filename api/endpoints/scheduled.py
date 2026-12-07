@@ -414,15 +414,51 @@ async def next_day_prep():
 
 
 @router.post("/weekly-review")
-async def weekly_review():
-    """Friday 1:00pm PST — Auto-generated weekly performance review."""
-    # TODO: Fetch weekly stats from Supabase, compute analytics
-    text = format_simple_alert(
-        "Weekly Review",
-        "Weekly review generation coming soon. Check your analytics dashboard."
+async def weekly_review(week_of: str | None = None, dry_run: bool = False):
+    """Friday 1:00pm PST — Auto-generated weekly performance review.
+
+    week_of: any date (YYYY-MM-DD) in the week to review; defaults to this week.
+    dry_run: build and return the review without saving it or posting to Slack.
+    """
+    import datetime
+    from api.utils.weekly_review import (
+        REVIEW_COLUMNS, compute_weekly_review, format_weekly_review, week_bounds,
     )
+
+    day = datetime.date.fromisoformat(week_of) if week_of else datetime.date.today()
+    week_start, week_end = week_bounds(day)
+    prev_start = week_start - datetime.timedelta(days=7)
+
+    try:
+        from api.integrations.supabase_client import get_supabase
+        sb = get_supabase()
+        # Trades for this week and last week in one query, split by date
+        both = sb.table("trades").select("*").gte("date", prev_start.isoformat()).lte("date", week_end.isoformat()).execute().data or []
+        journals = sb.table("journal_entries").select("*").gte("date", week_start.isoformat()).lte("date", week_end.isoformat()).execute().data or []
+        alerts = sb.table("trading_alerts").select("*").gte("date", week_start.isoformat()).lte("date", week_end.isoformat()).execute().data or []
+    except Exception as e:
+        logger.error(f"Weekly review data fetch failed: {e}")
+        text = format_simple_alert("Weekly Review", f"Couldn't load this week's data: {e}")
+        sent = False if dry_run else await send_message(text)
+        return {"status": "error", "error": str(e), "message": text, "sent": sent}
+
+    this_week = [t for t in both if t.get("date", "") >= week_start.isoformat()]
+    last_week = [t for t in both if t.get("date", "") < week_start.isoformat()]
+    review = compute_weekly_review(this_week, journals, alerts, last_week, week_start, week_end)
+    text = format_weekly_review(review)
+
+    if dry_run:
+        return {"status": "dry_run", "review": review, "message": text}
+
+    try:
+        sb.table("weekly_reviews").upsert(
+            {k: review[k] for k in REVIEW_COLUMNS}, on_conflict="week_start"
+        ).execute()
+    except Exception as e:
+        logger.warning(f"Failed to save weekly review: {e}")
+
     sent = await send_message(text)
-    return {"status": "sent" if sent else "slack_not_configured", "message": text}
+    return {"status": "sent" if sent else "slack_not_configured", "review": review, "message": text}
 
 
 @router.post("/alert-review")
